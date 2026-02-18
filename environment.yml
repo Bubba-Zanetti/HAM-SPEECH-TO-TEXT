@@ -1,0 +1,14 @@
+name: hamstt
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.13
+  - cudatoolkit=12
+  - cudnn
+  - numpy
+  - pip
+  - pip:
+    - faster-whisper
+    - ctranslate2[cuda12]
+    - sounddevice
