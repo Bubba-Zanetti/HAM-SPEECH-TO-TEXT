@@ -12,3 +12,4 @@ dependencies:
     - faster-whisper
     - ctranslate2[cuda12]
     - sounddevice
+    - requests

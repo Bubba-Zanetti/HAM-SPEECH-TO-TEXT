@@ -10,6 +10,7 @@ from hamstt import config
 from hamstt.audio.capture_sd import find_input_device, record_chunk
 from hamstt.asr.fw_model import FasterWhisperASR
 from hamstt.filtering.gate import is_loud_enough
+from hamstt.post.poster import TranscriptionPoster
 
 
 def main():
@@ -17,6 +18,7 @@ def main():
     print(f"Using input device: {sd.query_devices(dev)['name']}")
 
     asr = FasterWhisperASR()
+    poster = TranscriptionPoster()
     print("Listening... Ctrl+C to stop.")
 
     try:
@@ -30,6 +32,7 @@ def main():
             if text:
                 ts = time.strftime("%H:%M:%S")
                 print(f"[{ts}] {text}")
+                poster.post(text, ts)
 
     except KeyboardInterrupt:
         print("\nStopped.")
