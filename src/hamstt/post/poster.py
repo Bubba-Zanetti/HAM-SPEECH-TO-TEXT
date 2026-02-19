@@ -1,6 +1,8 @@
 """Handle posting transcriptions to remote endpoint."""
 
+import json
 from datetime import datetime
+from typing import Iterable, List
 
 import requests
 
@@ -9,10 +11,10 @@ from hamstt.post import config
 
 class TranscriptionPoster:
     """Posts transcriptions to a remote server."""
-    
+
     def __init__(self, url: str = None, api_key: str = None, timeout: int = None):
         """Initialize poster with optional custom configuration.
-        
+
         Args:
             url: Override endpoint URL
             api_key: Override API key
@@ -31,36 +33,68 @@ class TranscriptionPoster:
             ),
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         }
-    
-    def post(self, text: str, timestamp: str = None) -> bool:
-        """Post transcription to server.
-        
+
+    @staticmethod
+    def _normalize_callsigns(values: Iterable[str]) -> List[str]:
+        out: List[str] = []
+        seen = set()
+        for value in values or []:
+            call = str(value).strip().upper()
+            if call and call not in seen:
+                seen.add(call)
+                out.append(call)
+        return out
+
+    def post(
+        self,
+        text: str,
+        timestamp: str = None,
+        decoded_callsigns: Iterable[str] = None,
+        confirmed_callsigns: Iterable[str] = None,
+    ) -> bool:
+        """Post transcription and optional callsign state to server.
+
         Args:
             text: Transcribed text to post
             timestamp: Optional timestamp (uses current time if not provided)
-        
+            decoded_callsigns: Current decoded callsign list
+            confirmed_callsigns: Current confirmed callsign list
+
         Returns:
             True if successful, False otherwise
         """
         if not text.strip():
             self.last_error = "empty text"
             return False
-        
+
         if timestamp is None:
             timestamp = datetime.now().strftime("%H:%M:%S")
-        
-        payload = {
+
+        decoded = self._normalize_callsigns(decoded_callsigns)
+        confirmed = self._normalize_callsigns(confirmed_callsigns)
+
+        base_payload = {
             "key": self.api_key,
             "timestamp": timestamp,
             "text": text,
         }
 
+        # Form/query variants carry arrays as JSON strings for broad PHP compatibility.
+        form_payload = dict(base_payload)
+        form_payload["decoded_callsigns"] = json.dumps(decoded)
+        form_payload["confirmed_callsigns"] = json.dumps(confirmed)
+
+        # JSON variant can carry real arrays.
+        json_payload = dict(base_payload)
+        json_payload["decoded_callsigns"] = decoded
+        json_payload["confirmed_callsigns"] = confirmed
+
         # Try a few wire formats for compatibility with PHP + WAF frontends.
         attempts = (
-            ("POST", {"data": payload}),
-            ("POST", {"params": payload}),
-            ("GET", {"params": payload}),
-            ("POST", {"json": payload}),
+            ("POST", {"data": form_payload}),
+            ("POST", {"params": form_payload}),
+            ("GET", {"params": form_payload}),
+            ("POST", {"json": json_payload}),
         )
 
         self.last_error = ""

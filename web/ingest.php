@@ -24,11 +24,36 @@ function get_request_payload(): array {
 }
 
 function extract_callsigns(string $text): array {
-    // Simple ham-style callsign matcher (best effort).
+    // Fallback ham-style callsign matcher (best effort).
     preg_match_all('/\b(?:[A-Z]{1,2}\d[A-Z]{1,4}|[A-Z]\d[A-Z]{1,4})\b/i', strtoupper($text), $m);
     $hits = $m[0] ?? [];
     $hits = array_values(array_unique($hits));
     return $hits;
+}
+
+function normalize_callsign_list($value): array {
+    if (is_string($value)) {
+        $decoded = json_decode($value, true);
+        if (is_array($decoded)) {
+            $value = $decoded;
+        } else {
+            $value = [];
+        }
+    }
+
+    if (!is_array($value)) {
+        return [];
+    }
+
+    $out = [];
+    foreach ($value as $item) {
+        $call = strtoupper(trim((string)$item));
+        if ($call !== "") {
+            $out[] = $call;
+        }
+    }
+
+    return array_values(array_unique($out));
 }
 
 function load_state(string $file): array {
@@ -96,19 +121,36 @@ if (count($state["live_lines"]) > $MAX_LIVE_LINES) {
     $state["live_lines"] = array_slice($state["live_lines"], -$MAX_LIVE_LINES);
 }
 
-$decoded = extract_callsigns($text);
-if (!empty($decoded)) {
-    $state["decoded_callsigns"] = array_values(
-        array_unique(
-            array_merge($decoded, $state["decoded_callsigns"])
-        )
-    );
-}
+$clientDecoded = normalize_callsign_list($data["decoded_callsigns"] ?? null);
+$clientConfirmed = normalize_callsign_list($data["confirmed_callsigns"] ?? null);
 
-foreach ($decoded as $call) {
-    $state["callsign_counts"][$call] = (int)($state["callsign_counts"][$call] ?? 0) + 1;
-    if ($state["callsign_counts"][$call] >= 2 && !in_array($call, $state["confirmed_callsigns"], true)) {
-        array_unshift($state["confirmed_callsigns"], $call);
+if (!empty($clientDecoded) || !empty($clientConfirmed)) {
+    $state["decoded_callsigns"] = $clientDecoded;
+    $state["confirmed_callsigns"] = $clientConfirmed;
+
+    // Preserve an approximate count map for compatibility/inspection.
+    $state["callsign_counts"] = [];
+    foreach ($state["decoded_callsigns"] as $call) {
+        $state["callsign_counts"][$call] = in_array($call, $state["confirmed_callsigns"], true) ? 2 : 1;
+    }
+
+    $decoded = $clientDecoded;
+} else {
+    // Fallback path for older clients that only send text.
+    $decoded = extract_callsigns($text);
+    if (!empty($decoded)) {
+        $state["decoded_callsigns"] = array_values(
+            array_unique(
+                array_merge($decoded, $state["decoded_callsigns"])
+            )
+        );
+    }
+
+    foreach ($decoded as $call) {
+        $state["callsign_counts"][$call] = (int)($state["callsign_counts"][$call] ?? 0) + 1;
+        if ($state["callsign_counts"][$call] >= 2 && !in_array($call, $state["confirmed_callsigns"], true)) {
+            array_unshift($state["confirmed_callsigns"], $call);
+        }
     }
 }
 
@@ -125,4 +167,3 @@ echo json_encode([
     "decoded_found" => $decoded,
     "updated_unix" => $state["updated_unix"],
 ]);
-

@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from hamstt import config
 from hamstt.audio.capture_sd import find_input_device, record_chunk
 from hamstt.asr.fw_model import FasterWhisperASR
+from hamstt.callsigns import CallsignTracker
 from hamstt.filtering.gate import is_loud_enough
 from hamstt.post.poster import TranscriptionPoster
 from hamstt.post import config as post_config
@@ -20,6 +21,7 @@ def main():
     print(f"Using input device: {sd.query_devices(dev)['name']}")
 
     asr = FasterWhisperASR()
+    callsigns = CallsignTracker(confirm_threshold=2)
     poster = TranscriptionPoster()
     print(f"Posting endpoint: {post_config.ENDPOINT_URL}")
     if post_config.API_KEY == "PUT_A_LONG_RANDOM_SECRET_HERE":
@@ -37,7 +39,14 @@ def main():
             if text:
                 ts = time.strftime("%H:%M:%S")
                 print(f"[{ts}] {text}")
-                posted = poster.post(text, ts)
+
+                state = callsigns.process_text(text)
+                posted = poster.post(
+                    text,
+                    ts,
+                    decoded_callsigns=state["decoded_callsigns"],
+                    confirmed_callsigns=state["confirmed_callsigns"],
+                )
                 if not posted:
                     print(f"[{ts}] post failed: {poster.last_error}")
 
