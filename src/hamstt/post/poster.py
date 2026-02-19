@@ -1,7 +1,9 @@
 """Handle posting transcriptions to remote endpoint."""
 
-import requests
 from datetime import datetime
+
+import requests
+
 from hamstt.post import config
 
 
@@ -19,6 +21,16 @@ class TranscriptionPoster:
         self.url = url or config.ENDPOINT_URL
         self.api_key = api_key or config.API_KEY
         self.timeout = timeout or config.TIMEOUT
+        self.last_error = ""
+        self.headers = {
+            # Some WAF rules block generic script clients.
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/122.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        }
     
     def post(self, text: str, timestamp: str = None) -> bool:
         """Post transcription to server.
@@ -31,23 +43,53 @@ class TranscriptionPoster:
             True if successful, False otherwise
         """
         if not text.strip():
+            self.last_error = "empty text"
             return False
         
         if timestamp is None:
             timestamp = datetime.now().strftime("%H:%M:%S")
         
-        try:
-            response = requests.post(
-                self.url,
-                json={
-                    "key": self.api_key,
-                    "timestamp": timestamp,
-                    "text": text,
-                },
-                timeout=self.timeout,
-            )
-            response.raise_for_status()
-            return True
-        except Exception as e:
-            # Silently fail as per original requirement
-            return False
+        payload = {
+            "key": self.api_key,
+            "timestamp": timestamp,
+            "text": text,
+        }
+
+        # Try a few wire formats for compatibility with PHP + WAF frontends.
+        attempts = (
+            ("POST", {"data": payload}),
+            ("POST", {"params": payload}),
+            ("GET", {"params": payload}),
+            ("POST", {"json": payload}),
+        )
+
+        self.last_error = ""
+        for method, body in attempts:
+            try:
+                if method == "POST":
+                    response = requests.post(
+                        self.url,
+                        timeout=self.timeout,
+                        headers=self.headers,
+                        **body,
+                    )
+                else:
+                    response = requests.get(
+                        self.url,
+                        timeout=self.timeout,
+                        headers=self.headers,
+                        **body,
+                    )
+                response.raise_for_status()
+                return True
+            except requests.RequestException as exc:
+                status = ""
+                body_preview = ""
+                if getattr(exc, "response", None) is not None:
+                    status = f" status={exc.response.status_code}"
+                    body_preview = exc.response.text[:200].strip()
+                self.last_error = (
+                    f"{method} {self.url} {type(exc).__name__}{status} {body_preview}"
+                ).strip()
+
+        return False

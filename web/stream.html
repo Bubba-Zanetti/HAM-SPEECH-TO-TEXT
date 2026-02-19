@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Radio Stream Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111827;
+      --panel-2: #1f2937;
+      --line: #334155;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #22c55e;
+      --warn: #f59e0b;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: "Segoe UI", Tahoma, sans-serif;
+      background: radial-gradient(1200px 600px at 20% 0%, #1e293b 0%, var(--bg) 45%);
+      color: var(--text);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      height: 100vh;
+      padding: 12px;
+    }
+
+    .panel {
+      background: linear-gradient(180deg, var(--panel), var(--panel-2));
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .panel-header {
+      padding: 10px 12px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.02);
+      letter-spacing: 0.2px;
+    }
+
+    .left-panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .feed {
+      padding: 10px 12px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .feed-item {
+      border-left: 3px solid var(--accent);
+      background: rgba(255, 255, 255, 0.03);
+      padding: 8px 10px;
+      border-radius: 6px;
+    }
+
+    .ts {
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+
+    .right-column {
+      display: grid;
+      grid-template-rows: 1fr 1fr;
+      gap: 12px;
+      min-height: 0;
+    }
+
+    .list {
+      margin: 0;
+      padding: 10px 12px;
+      list-style: none;
+      overflow-y: auto;
+      height: calc(100% - 44px);
+    }
+
+    .list li {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      color: var(--text);
+    }
+
+    .list li.placeholder {
+      color: var(--warn);
+      font-style: italic;
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+        grid-template-rows: 50vh auto;
+        height: auto;
+        min-height: 100vh;
+      }
+      .right-column {
+        grid-template-rows: 280px 280px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="layout">
+    <section class="panel left-panel">
+      <div class="panel-header">Live Transcript</div>
+      <div id="liveFeed" class="feed" aria-live="polite">
+        <div class="feed-item">
+          <div class="ts">[--:--:--]</div>
+          Waiting for incoming transcription...
+        </div>
+      </div>
+    </section>
+
+    <section class="right-column">
+      <article class="panel">
+        <div class="panel-header">Decoded Callsigns</div>
+        <ul id="decodedCallsigns" class="list">
+          <li class="placeholder">Placeholder: decoded callsigns will appear here.</li>
+        </ul>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">Confirmed Callsigns</div>
+        <ul id="confirmedCallsigns" class="list">
+          <li class="placeholder">Placeholder: confirmed callsigns will appear here.</li>
+        </ul>
+      </article>
+    </section>
+  </main>
+
+  <script>
+    // Helper functions for your ingest script to call when new data arrives.
+    function addLiveLine(timestamp, text) {
+      const feed = document.getElementById("liveFeed");
+      const row = document.createElement("div");
+      row.className = "feed-item";
+      row.innerHTML = '<div class="ts">[' + timestamp + ']</div>' + text;
+      feed.appendChild(row);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    function addDecodedCallsign(callsign) {
+      const ul = document.getElementById("decodedCallsigns");
+      removePlaceholder(ul);
+      const li = document.createElement("li");
+      li.textContent = callsign;
+      ul.prepend(li);
+    }
+
+    function addConfirmedCallsign(callsign) {
+      const ul = document.getElementById("confirmedCallsigns");
+      removePlaceholder(ul);
+      const li = document.createElement("li");
+      li.textContent = callsign;
+      ul.prepend(li);
+    }
+
+    function removePlaceholder(listEl) {
+      const first = listEl.querySelector(".placeholder");
+      if (first) first.remove();
+    }
+
+    window.addLiveLine = addLiveLine;
+    window.addDecodedCallsign = addDecodedCallsign;
+    window.addConfirmedCallsign = addConfirmedCallsign;
+
+    // Poll stream.php for latest state.
+    let lastFingerprint = "";
+
+    async function refreshState() {
+      try {
+        const res = await fetch("stream.php", { cache: "no-store" });
+        if (!res.ok) return;
+        const state = await res.json();
+
+        const fingerprint = JSON.stringify(state);
+        if (fingerprint === lastFingerprint) return;
+        lastFingerprint = fingerprint;
+
+        renderState(state);
+      } catch (err) {
+        // Keep retrying silently on transient fetch errors.
+      }
+    }
+
+    function renderState(state) {
+      const feed = document.getElementById("liveFeed");
+      const decoded = document.getElementById("decodedCallsigns");
+      const confirmed = document.getElementById("confirmedCallsigns");
+
+      // Live lines: expects [{timestamp, text}] or fallback single "text" string.
+      if (Array.isArray(state.live_lines)) {
+        feed.innerHTML = "";
+        for (const row of state.live_lines) {
+          addLiveLine(row.timestamp || "--:--:--", row.text || "");
+        }
+      } else if (typeof state.text === "string" && state.text.trim()) {
+        feed.innerHTML = "";
+        addLiveLine(state.timestamp || "--:--:--", state.text);
+      }
+
+      // Decoded callsigns: expects ["N0CALL", ...]
+      if (Array.isArray(state.decoded_callsigns)) {
+        decoded.innerHTML = "";
+        if (state.decoded_callsigns.length === 0) {
+          decoded.innerHTML = '<li class="placeholder">Placeholder: decoded callsigns will appear here.</li>';
+        } else {
+          for (const c of state.decoded_callsigns) {
+            const li = document.createElement("li");
+            li.textContent = c;
+            decoded.appendChild(li);
+          }
+        }
+      }
+
+      // Confirmed callsigns: expects ["K9XYZ", ...]
+      if (Array.isArray(state.confirmed_callsigns)) {
+        confirmed.innerHTML = "";
+        if (state.confirmed_callsigns.length === 0) {
+          confirmed.innerHTML = '<li class="placeholder">Placeholder: confirmed callsigns will appear here.</li>';
+        } else {
+          for (const c of state.confirmed_callsigns) {
+            const li = document.createElement("li");
+            li.textContent = c;
+            confirmed.appendChild(li);
+          }
+        }
+      }
+    }
+
+    refreshState();
+    setInterval(refreshState, 1500);
+  </script>
+</body>
+</html>

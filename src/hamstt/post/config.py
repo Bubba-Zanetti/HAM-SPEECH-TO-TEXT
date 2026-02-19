@@ -1,10 +1,12 @@
 """Configuration for posting transcriptions."""
 
+import os
+
 # Endpoint configuration
-ENDPOINT_URL = "https://radiotron.com/radiotron/ingest.php"
+ENDPOINT_URL = os.getenv("HAMSTT_ENDPOINT_URL", "https://radiotron.com/ingest.php")
 
 # API key - should be a long random secret
-API_KEY = "PUT_A_LONG_RANDOM_SECRET_HERE"
+API_KEY = os.getenv("HAMSTT_API_KEY", "***REMOVED***")
 
 # Request timeout in seconds
-TIMEOUT = 2
+TIMEOUT = int(os.getenv("HAMSTT_POST_TIMEOUT", "2"))

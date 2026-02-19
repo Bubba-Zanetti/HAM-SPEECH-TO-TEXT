@@ -6,7 +6,8 @@ venv/
 .env
 
 # VS Code
-.vscode/
+.vscode/*
+!.vscode/ftp-simple.json
 
 # Windows
 Thumbs.db
