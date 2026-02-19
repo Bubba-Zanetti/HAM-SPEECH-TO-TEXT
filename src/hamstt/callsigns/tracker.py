@@ -4,6 +4,8 @@ import re
 from collections import defaultdict
 from typing import Dict, List
 
+from hamstt.callsigns.phonetics import extract_phonetic_callsigns
+
 
 CALLSIGN_PATTERN = re.compile(r"\b(?:[A-Z]{1,2}\d[A-Z]{1,4}|[A-Z]\d[A-Z]{1,4})\b", re.IGNORECASE)
 
@@ -21,12 +23,20 @@ class CallsignTracker:
     def extract_callsigns(text: str) -> List[str]:
         if not text:
             return []
+
         seen = set()
-        ordered = []
+        ordered: List[str] = []
+
         for match in CALLSIGN_PATTERN.findall(text.upper()):
             if match not in seen:
                 seen.add(match)
                 ordered.append(match)
+
+        for match in extract_phonetic_callsigns(text):
+            if match not in seen:
+                seen.add(match)
+                ordered.append(match)
+
         return ordered
 
     def process_text(self, text: str) -> Dict[str, List[str]]:

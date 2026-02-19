@@ -11,12 +11,13 @@ class FasterWhisperASR:
             compute_type=config.COMPUTE_TYPE,
         )
 
-    def transcribe(self, audio) -> str:
+    def transcribe(self, audio, initial_prompt: str | None = None) -> str:
         segments, info = self.model.transcribe(
             audio,
             beam_size=config.BEAM_SIZE,
             language=config.LANGUAGE,
-            condition_on_previous_text=False,
+            condition_on_previous_text=config.CONDITION_ON_PREVIOUS_TEXT,
+            initial_prompt=initial_prompt,
         )
         text = " ".join(seg.text.strip() for seg in segments).strip()
         return text
