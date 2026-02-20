@@ -39,13 +39,43 @@ class CallsignTracker:
 
         return ordered
 
+    def _upgrade_partial_calls(self, call: str) -> str:
+        # If an existing longer callsign starts with this call, keep the longer form.
+        for existing in self._decoded:
+            if existing.startswith(call) and len(existing) > len(call):
+                return existing
+
+        # If this call extends an existing shorter one, replace the short one and move state.
+        for i, existing in enumerate(self._decoded):
+            if call.startswith(existing) and len(call) > len(existing):
+                old_count = int(self._counts.pop(existing, 0))
+                self._decoded[i] = call
+                if old_count:
+                    self._counts[call] += old_count
+
+                if existing in self._confirmed:
+                    idx = self._confirmed.index(existing)
+                    self._confirmed[idx] = call
+                return call
+
+        return call
+
     def process_text(self, text: str) -> Dict[str, List[str]]:
-        decoded_now = self.extract_callsigns(text)
+        raw_decoded_now = self.extract_callsigns(text)
+        decoded_now: List[str] = []
+        seen_now = set()
         confirmed_now: List[str] = []
 
-        for call in decoded_now:
+        for raw_call in raw_decoded_now:
+            call = self._upgrade_partial_calls(raw_call)
+
+            if call not in seen_now:
+                decoded_now.append(call)
+                seen_now.add(call)
+
             if call not in self._decoded:
                 self._decoded.append(call)
+
             self._counts[call] += 1
             if self._counts[call] >= self.confirm_threshold and call not in self._confirmed:
                 self._confirmed.insert(0, call)

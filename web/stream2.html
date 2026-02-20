@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Radio Stream Mobile</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #121c30;
+      --line: #223149;
+      --text: #ecf2ff;
+      --muted: #9eb0cf;
+      --accent: #34d399;
+      --warn: #f59e0b;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", Tahoma, sans-serif; }
+
+    .app {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: calc(env(safe-area-inset-top) + 10px) 10px calc(env(safe-area-inset-bottom) + 10px);
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: linear-gradient(180deg, rgba(11,18,32,0.98), rgba(11,18,32,0.9));
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .stat {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+
+    .label { font-size: 12px; color: var(--muted); }
+    .value { font-size: 18px; font-weight: 700; margin-top: 2px; }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .panel h2 {
+      margin: 0;
+      padding: 10px 12px;
+      font-size: 15px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .feed {
+      max-height: 48vh;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .item {
+      background: rgba(255,255,255,0.03);
+      border-left: 3px solid var(--accent);
+      border-radius: 8px;
+      padding: 8px;
+      line-height: 1.35;
+      font-size: 14px;
+    }
+
+    .ts {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-height: 24vh;
+      overflow-y: auto;
+    }
+
+    .list li {
+      padding: 10px 12px;
+      border-top: 1px solid var(--line);
+      font-size: 14px;
+    }
+
+    .placeholder {
+      color: var(--warn);
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <section class="topbar">
+      <div class="stat">
+        <div class="label">Decoded</div>
+        <div id="decodedCount" class="value">0</div>
+      </div>
+      <div class="stat">
+        <div class="label">Confirmed</div>
+        <div id="confirmedCount" class="value">0</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Live Transcript</h2>
+      <div id="liveFeed" class="feed">
+        <div class="item">
+          <div class="ts">[--:--:--]</div>
+          Waiting for incoming transcription...
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Decoded Callsigns</h2>
+      <ul id="decodedCallsigns" class="list">
+        <li class="placeholder">No callsigns yet.</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Confirmed Callsigns</h2>
+      <ul id="confirmedCallsigns" class="list">
+        <li class="placeholder">No confirmed callsigns yet.</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    let lastFingerprint = "";
+
+    function addLine(container, timestamp, text) {
+      const row = document.createElement("div");
+      row.className = "item";
+      row.innerHTML = `<div class="ts">[${timestamp || "--:--:--"}]</div>${text || ""}`;
+      container.appendChild(row);
+    }
+
+    function renderList(el, items, emptyText) {
+      el.innerHTML = "";
+      if (!Array.isArray(items) || items.length === 0) {
+        const li = document.createElement("li");
+        li.className = "placeholder";
+        li.textContent = emptyText;
+        el.appendChild(li);
+        return;
+      }
+      for (const v of items) {
+        const li = document.createElement("li");
+        li.textContent = v;
+        el.appendChild(li);
+      }
+    }
+
+    function renderState(state) {
+      const feed = document.getElementById("liveFeed");
+      const decoded = document.getElementById("decodedCallsigns");
+      const confirmed = document.getElementById("confirmedCallsigns");
+
+      feed.innerHTML = "";
+      if (Array.isArray(state.live_lines) && state.live_lines.length > 0) {
+        for (const row of state.live_lines) addLine(feed, row.timestamp, row.text);
+      } else if (typeof state.text === "string" && state.text.trim()) {
+        addLine(feed, state.timestamp, state.text);
+      } else {
+        addLine(feed, "--:--:--", "Waiting for incoming transcription...");
+      }
+
+      renderList(decoded, state.decoded_callsigns, "No callsigns yet.");
+      renderList(confirmed, state.confirmed_callsigns, "No confirmed callsigns yet.");
+
+      document.getElementById("decodedCount").textContent = Array.isArray(state.decoded_callsigns) ? state.decoded_callsigns.length : 0;
+      document.getElementById("confirmedCount").textContent = Array.isArray(state.confirmed_callsigns) ? state.confirmed_callsigns.length : 0;
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch("stream.php", { cache: "no-store" });
+        if (!res.ok) return;
+        const state = await res.json();
+        const fingerprint = JSON.stringify(state);
+        if (fingerprint === lastFingerprint) return;
+        lastFingerprint = fingerprint;
+        renderState(state);
+      } catch (_) {}
+    }
+
+    refresh();
+    setInterval(refresh, 1500);
+  </script>
+</body>
+</html>

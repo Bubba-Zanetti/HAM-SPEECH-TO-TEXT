@@ -1,9 +1,11 @@
 import os
 import queue
+import re
 import sys
 import threading
 import time
 
+import numpy as np
 import sounddevice as sd
 
 os.add_dll_directory(r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6\bin")
@@ -18,6 +20,23 @@ from hamstt.filtering.gate import is_loud_enough
 from hamstt.filtering.text_gate import TextGate
 from hamstt.post import config as post_config
 from hamstt.post.poster import TranscriptionPoster
+
+WORD_RE = re.compile(r"\S+")
+
+
+def _trim_text_overlap(prev_text_tail: str, current_text: str) -> str:
+    prev_words = WORD_RE.findall(prev_text_tail.lower())
+    curr_words = WORD_RE.findall(current_text)
+    curr_words_lc = [w.lower() for w in curr_words]
+
+    max_overlap = min(8, len(prev_words), len(curr_words_lc))
+    overlap = 0
+    for k in range(max_overlap, 0, -1):
+        if prev_words[-k:] == curr_words_lc[:k]:
+            overlap = k
+            break
+
+    return " ".join(curr_words[overlap:]).strip()
 
 
 def _record_worker(device_index: int, audio_q: queue.Queue, stop_event: threading.Event) -> None:
@@ -59,6 +78,7 @@ def main():
     text_gate = TextGate()
     poster = TranscriptionPoster()
     rolling_prompt = ""
+    posted_text_tail = ""
 
     print(f"Posting endpoint: {post_config.ENDPOINT_URL}")
     if post_config.API_KEY == "PUT_A_LONG_RANDOM_SECRET_HERE":
@@ -73,6 +93,9 @@ def main():
         daemon=True,
     )
     recorder.start()
+    overlap_seconds = 0.7
+    overlap_frames = int(config.SAMPLE_RATE * overlap_seconds)
+    prev_audio_tail = np.array([], dtype=np.float32)
 
     try:
         while True:
@@ -82,10 +105,23 @@ def main():
                 continue
 
             if not is_loud_enough(audio):
+                if overlap_frames > 0:
+                    prev_audio_tail = audio[-overlap_frames:].copy()
                 continue
 
             prompt = rolling_prompt if rolling_prompt else None
-            text = asr.transcribe(audio, initial_prompt=prompt)
+            if overlap_frames > 0 and prev_audio_tail.size > 0:
+                decode_audio = np.concatenate((prev_audio_tail, audio))
+            else:
+                decode_audio = audio
+            if overlap_frames > 0:
+                prev_audio_tail = audio[-overlap_frames:].copy()
+
+            text = asr.transcribe(decode_audio, initial_prompt=prompt)
+            if not text:
+                continue
+
+            text = _trim_text_overlap(posted_text_tail, text)
             if not text:
                 continue
 
@@ -97,6 +133,7 @@ def main():
 
             print(f"[{ts}] {text}")
             rolling_prompt = (rolling_prompt + " " + text).strip()[-240:]
+            posted_text_tail = (posted_text_tail + " " + text).strip()[-220:]
 
             state = callsigns.process_text(text)
             decoded_now = state["decoded_now"]
