@@ -27,12 +27,14 @@ class VoiceIdentifier:
         state_path: str = "",
         stickiness_margin: float = 0.10,
         new_speaker_min_chunks: int = 3,
+        switch_margin: float = 0.05,
     ):
         self.sample_rate = int(sample_rate)
         self.min_similarity = float(min_similarity)
         self.state_path = state_path or ""
         self.stickiness_margin = max(0.0, float(stickiness_margin))
         self.new_speaker_min_chunks = max(1, int(new_speaker_min_chunks))
+        self.switch_margin = max(0.0, float(switch_margin))
         self._speakers: Dict[str, _SpeakerState] = {}
         self._next_id = 1
         self._inference = None
@@ -51,6 +53,10 @@ class VoiceIdentifier:
     @property
     def load_error(self) -> str:
         return self._load_error
+
+    def embedding(self, audio: np.ndarray) -> Optional[np.ndarray]:
+        """Return normalized embedding for provided audio chunk."""
+        return self._embed(audio)
 
     def _load_backend(self) -> None:
         try:
@@ -132,6 +138,21 @@ class VoiceIdentifier:
         last_sim = -1.0
         if self._last_label and self._last_label in self._speakers:
             last_sim = self._cos_sim(emb, self._speakers[self._last_label].centroid)
+
+        # Fast handoff: if another known speaker is clearly stronger, switch immediately.
+        if (
+            self._last_label
+            and label
+            and label != self._last_label
+            and sim >= self.min_similarity
+            and (sim - last_sim) >= self.switch_margin
+        ):
+            self._update_speaker(label, emb)
+            self._last_label = label
+            self._pending_new_count = 0
+            self._pending_new_centroid = None
+            self._save_state()
+            return label
 
         # Prefer continuity: keep prior speaker when close enough.
         sticky_threshold = max(0.0, self.min_similarity - self.stickiness_margin)

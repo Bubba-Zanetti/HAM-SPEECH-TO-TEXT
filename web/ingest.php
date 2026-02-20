@@ -23,6 +23,38 @@ function get_request_payload(): array {
     return $_POST;
 }
 
+function normalize_corrections($value): array {
+    if (is_string($value)) {
+        $decoded = json_decode($value, true);
+        if (is_array($decoded)) {
+            $value = $decoded;
+        } else {
+            $value = [];
+        }
+    }
+
+    if (!is_array($value)) {
+        return [];
+    }
+
+    $out = [];
+    foreach ($value as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $lineId = trim((string)($row["line_id"] ?? ""));
+        $speaker = trim((string)($row["speaker_id"] ?? ""));
+        if ($lineId === "" || $speaker === "") {
+            continue;
+        }
+        $out[] = [
+            "line_id" => $lineId,
+            "speaker_id" => $speaker,
+        ];
+    }
+    return $out;
+}
+
 function normalize_callsign_list($value): array {
     if (is_string($value)) {
         $decoded = json_decode($value, true);
@@ -93,8 +125,48 @@ if (($data["key"] ?? "") !== $SECRET) {
     exit;
 }
 
+$mode = trim((string)($data["mode"] ?? ""));
+$state = load_state($STATE_FILE);
+
+if ($mode === "speaker_corrections") {
+    $corrections = normalize_corrections($data["speaker_corrections"] ?? null);
+    $byId = [];
+    foreach ($state["live_lines"] as $idx => $line) {
+        $lineId = (string)($line["line_id"] ?? "");
+        if ($lineId !== "") {
+            $byId[$lineId] = $idx;
+        }
+    }
+
+    $applied = 0;
+    foreach ($corrections as $row) {
+        $lineId = $row["line_id"];
+        if (!array_key_exists($lineId, $byId)) {
+            continue;
+        }
+        $idx = $byId[$lineId];
+        $state["live_lines"][$idx]["speaker_id"] = $row["speaker_id"];
+        $applied++;
+    }
+
+    $state["updated_unix"] = time();
+    file_put_contents(
+        $STATE_FILE,
+        json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        LOCK_EX
+    );
+
+    echo json_encode([
+        "ok" => true,
+        "applied" => $applied,
+        "updated_unix" => $state["updated_unix"],
+    ]);
+    exit;
+}
+
 $text = trim((string)($data["text"] ?? ""));
 $speakerId = trim((string)($data["speaker_id"] ?? ""));
+$lineId = trim((string)($data["line_id"] ?? ""));
 $timestamp = trim((string)($data["timestamp"] ?? date("H:i:s")));
 
 if ($text === "") {
@@ -103,9 +175,8 @@ if ($text === "") {
     exit;
 }
 
-$state = load_state($STATE_FILE);
-
 $state["live_lines"][] = [
+    "line_id" => $lineId !== "" ? $lineId : uniqid("line_", true),
     "timestamp" => $timestamp,
     "text" => $text,
     "speaker_id" => $speakerId,

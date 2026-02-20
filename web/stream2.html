@@ -87,16 +87,19 @@
       margin-bottom: 4px;
     }
 
-    .speaker {
+    .speaker-pill {
       display: inline-block;
       margin-right: 6px;
       padding: 1px 7px;
       border-radius: 999px;
-      background: rgba(52, 211, 153, 0.18);
-      border: 1px solid rgba(52, 211, 153, 0.5);
+      border: 1px solid transparent;
       font-size: 11px;
-      color: #b9ffe6;
-      font-weight: 600;
+      font-weight: 700;
+    }
+
+    .speaker-pill.trailing {
+      margin-right: 0;
+      margin-left: 6px;
     }
 
     .list {
@@ -160,11 +163,40 @@
   <script>
     let lastFingerprint = "";
 
+    function speakerStyle(speakerId) {
+      const palette = [
+        { bg: "rgba(239,68,68,0.20)", fg: "#fecaca", bd: "rgba(239,68,68,0.55)" },
+        { bg: "rgba(249,115,22,0.20)", fg: "#fed7aa", bd: "rgba(249,115,22,0.55)" },
+        { bg: "rgba(234,179,8,0.20)", fg: "#fef08a", bd: "rgba(234,179,8,0.55)" },
+        { bg: "rgba(34,197,94,0.20)", fg: "#bbf7d0", bd: "rgba(34,197,94,0.55)" },
+        { bg: "rgba(20,184,166,0.20)", fg: "#99f6e4", bd: "rgba(20,184,166,0.55)" },
+        { bg: "rgba(59,130,246,0.20)", fg: "#bfdbfe", bd: "rgba(59,130,246,0.55)" },
+        { bg: "rgba(99,102,241,0.20)", fg: "#c7d2fe", bd: "rgba(99,102,241,0.55)" },
+        { bg: "rgba(168,85,247,0.20)", fg: "#e9d5ff", bd: "rgba(168,85,247,0.55)" },
+        { bg: "rgba(236,72,153,0.20)", fg: "#fbcfe8", bd: "rgba(236,72,153,0.55)" },
+      ];
+
+      const m = /^Ham(\d+)$/i.exec(speakerId || "");
+      if (!m) {
+        return { bg: "rgba(148,163,184,0.20)", fg: "#cbd5e1", bd: "rgba(148,163,184,0.55)" };
+      }
+      const n = parseInt(m[1], 10);
+      return palette[(n - 1) % palette.length];
+    }
+
+    function speakerPill(speakerId, trailing = false) {
+      if (!speakerId) return "";
+      const s = speakerStyle(speakerId);
+      const cls = trailing ? "speaker-pill trailing" : "speaker-pill";
+      return `<span class="${cls}" style="background:${s.bg};color:${s.fg};border-color:${s.bd}">${speakerId}</span>`;
+    }
+
     function addLine(container, timestamp, text, speakerId) {
       const row = document.createElement("div");
       row.className = "item";
-      const speaker = speakerId ? `<span class="speaker">${speakerId}</span>` : "";
-      row.innerHTML = `<div class="ts">[${timestamp || "--:--:--"}] ${speaker}</div>${text || ""}`;
+      const lead = speakerPill(speakerId, false);
+      const tail = speakerPill(speakerId, true);
+      row.innerHTML = `<div class="ts">[${timestamp || "--:--:--"}]</div><div>${lead}${text || ""}${tail}</div>`;
       container.appendChild(row);
     }
 

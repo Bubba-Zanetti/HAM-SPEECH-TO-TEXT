@@ -52,6 +52,7 @@ class TranscriptionPoster:
         decoded_callsigns: Iterable[str] = None,
         confirmed_callsigns: Iterable[str] = None,
         speaker_id: str = "",
+        line_id: str = "",
     ) -> bool:
         """Post transcription and optional callsign state to server.
 
@@ -61,6 +62,7 @@ class TranscriptionPoster:
             decoded_callsigns: Current decoded callsign list
             confirmed_callsigns: Current confirmed callsign list
             speaker_id: Optional speaker label (e.g. Ham1)
+            line_id: Unique line ID for retrospective speaker corrections
 
         Returns:
             True if successful, False otherwise
@@ -80,6 +82,7 @@ class TranscriptionPoster:
             "timestamp": timestamp,
             "text": text,
             "speaker_id": speaker_id or "",
+            "line_id": line_id or "",
         }
 
         # Form/query variants carry arrays as JSON strings for broad PHP compatibility.
@@ -98,6 +101,62 @@ class TranscriptionPoster:
             ("POST", {"params": form_payload}),
             ("GET", {"params": form_payload}),
             ("POST", {"json": json_payload}),
+        )
+
+        self.last_error = ""
+        for method, body in attempts:
+            try:
+                if method == "POST":
+                    response = requests.post(
+                        self.url,
+                        timeout=self.timeout,
+                        headers=self.headers,
+                        **body,
+                    )
+                else:
+                    response = requests.get(
+                        self.url,
+                        timeout=self.timeout,
+                        headers=self.headers,
+                        **body,
+                    )
+                response.raise_for_status()
+                return True
+            except requests.RequestException as exc:
+                status = ""
+                body_preview = ""
+                if getattr(exc, "response", None) is not None:
+                    status = f" status={exc.response.status_code}"
+                    body_preview = exc.response.text[:200].strip()
+                self.last_error = (
+                    f"{method} {self.url} {type(exc).__name__}{status} {body_preview}"
+                ).strip()
+
+        return False
+
+    def post_speaker_corrections(self, corrections: Iterable[dict]) -> bool:
+        """Post retrospective speaker corrections for existing live lines."""
+        rows = []
+        for row in corrections or []:
+            line_id = str(row.get("line_id", "")).strip()
+            speaker_id = str(row.get("speaker_id", "")).strip()
+            if not line_id or not speaker_id:
+                continue
+            rows.append({"line_id": line_id, "speaker_id": speaker_id})
+
+        if not rows:
+            self.last_error = "no corrections"
+            return False
+
+        payload = {
+            "key": self.api_key,
+            "mode": "speaker_corrections",
+            "speaker_corrections": json.dumps(rows),
+        }
+
+        attempts = (
+            ("POST", {"data": payload}),
+            ("POST", {"json": {"key": self.api_key, "mode": "speaker_corrections", "speaker_corrections": rows}}),
         )
 
         self.last_error = ""
