@@ -51,6 +51,7 @@ class TranscriptionPoster:
         timestamp: str = None,
         decoded_callsigns: Iterable[str] = None,
         confirmed_callsigns: Iterable[str] = None,
+        speaker_id: str = "",
     ) -> bool:
         """Post transcription and optional callsign state to server.
 
@@ -59,6 +60,7 @@ class TranscriptionPoster:
             timestamp: Optional timestamp (uses current time if not provided)
             decoded_callsigns: Current decoded callsign list
             confirmed_callsigns: Current confirmed callsign list
+            speaker_id: Optional speaker label (e.g. Ham1)
 
         Returns:
             True if successful, False otherwise
@@ -77,6 +79,7 @@ class TranscriptionPoster:
             "key": self.api_key,
             "timestamp": timestamp,
             "text": text,
+            "speaker_id": speaker_id or "",
         }
 
         # Form/query variants carry arrays as JSON strings for broad PHP compatibility.

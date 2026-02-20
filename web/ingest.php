@@ -94,6 +94,7 @@ if (($data["key"] ?? "") !== $SECRET) {
 }
 
 $text = trim((string)($data["text"] ?? ""));
+$speakerId = trim((string)($data["speaker_id"] ?? ""));
 $timestamp = trim((string)($data["timestamp"] ?? date("H:i:s")));
 
 if ($text === "") {
@@ -107,6 +108,7 @@ $state = load_state($STATE_FILE);
 $state["live_lines"][] = [
     "timestamp" => $timestamp,
     "text" => $text,
+    "speaker_id" => $speakerId,
 ];
 
 if (count($state["live_lines"]) > $MAX_LIVE_LINES) {

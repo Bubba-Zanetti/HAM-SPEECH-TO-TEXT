@@ -16,6 +16,7 @@ from hamstt import config
 from hamstt.asr.fw_model import FasterWhisperASR
 from hamstt.audio.capture_sd import find_input_device, record_chunk
 from hamstt.callsigns import CallsignTracker
+from hamstt.diarize import VoiceIdentifier
 from hamstt.filtering.gate import is_loud_enough
 from hamstt.filtering.text_gate import TextGate
 from hamstt.post import config as post_config
@@ -77,6 +78,19 @@ def main():
     callsigns = CallsignTracker(confirm_threshold=2)
     text_gate = TextGate()
     poster = TranscriptionPoster()
+    voice_id = None
+    if config.ENABLE_VOICE_ID:
+        voice_id = VoiceIdentifier(
+            sample_rate=config.SAMPLE_RATE,
+            min_similarity=config.VOICE_ID_MIN_SIMILARITY,
+            state_path=config.VOICE_ID_STATE_PATH,
+            stickiness_margin=config.VOICE_ID_STICKINESS_MARGIN,
+            new_speaker_min_chunks=config.VOICE_ID_NEW_SPEAKER_MIN_CHUNKS,
+        )
+        if voice_id.available:
+            print(f"Voice ID: enabled (state={config.VOICE_ID_STATE_PATH})")
+        else:
+            print(f"Voice ID: disabled ({voice_id.load_error})")
     rolling_prompt = ""
     posted_text_tail = ""
 
@@ -134,6 +148,9 @@ def main():
             print(f"[{ts}] {text}")
             rolling_prompt = (rolling_prompt + " " + text).strip()[-240:]
             posted_text_tail = (posted_text_tail + " " + text).strip()[-220:]
+            speaker_id = voice_id.identify(audio) if voice_id else "Ham?"
+            if speaker_id != "Ham?":
+                print(f"[{ts}] [SPEAKER] {speaker_id}")
 
             state = callsigns.process_text(text)
             decoded_now = state["decoded_now"]
@@ -149,6 +166,7 @@ def main():
                 ts,
                 decoded_callsigns=state["decoded_callsigns"],
                 confirmed_callsigns=state["confirmed_callsigns"],
+                speaker_id=speaker_id,
             )
             if not posted:
                 print(f"[{ts}] post failed: {poster.last_error}")

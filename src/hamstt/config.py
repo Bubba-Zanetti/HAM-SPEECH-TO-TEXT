@@ -13,5 +13,12 @@ BEAM_SIZE = 5
 LANGUAGE = "en"
 CONDITION_ON_PREVIOUS_TEXT = True
 
+# Voice identification (pyannote embedding)
+ENABLE_VOICE_ID = True
+VOICE_ID_MIN_SIMILARITY = 0.78
+VOICE_ID_STATE_PATH = "state/voice_id.json"
+VOICE_ID_STICKINESS_MARGIN = 0.10
+VOICE_ID_NEW_SPEAKER_MIN_CHUNKS = 3
+
 # Simple audio gate (prevents lots of garbage output)
 RMS_THRESHOLD = 0.001

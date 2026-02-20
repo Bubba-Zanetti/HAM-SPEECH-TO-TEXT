@@ -87,6 +87,18 @@
       margin-bottom: 4px;
     }
 
+    .speaker {
+      display: inline-block;
+      margin-right: 6px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.18);
+      border: 1px solid rgba(52, 211, 153, 0.5);
+      font-size: 11px;
+      color: #b9ffe6;
+      font-weight: 600;
+    }
+
     .list {
       list-style: none;
       margin: 0;
@@ -148,10 +160,11 @@
   <script>
     let lastFingerprint = "";
 
-    function addLine(container, timestamp, text) {
+    function addLine(container, timestamp, text, speakerId) {
       const row = document.createElement("div");
       row.className = "item";
-      row.innerHTML = `<div class="ts">[${timestamp || "--:--:--"}]</div>${text || ""}`;
+      const speaker = speakerId ? `<span class="speaker">${speakerId}</span>` : "";
+      row.innerHTML = `<div class="ts">[${timestamp || "--:--:--"}] ${speaker}</div>${text || ""}`;
       container.appendChild(row);
     }
 
@@ -178,11 +191,11 @@
 
       feed.innerHTML = "";
       if (Array.isArray(state.live_lines) && state.live_lines.length > 0) {
-        for (const row of state.live_lines) addLine(feed, row.timestamp, row.text);
+        for (const row of state.live_lines) addLine(feed, row.timestamp, row.text, row.speaker_id);
       } else if (typeof state.text === "string" && state.text.trim()) {
-        addLine(feed, state.timestamp, state.text);
+        addLine(feed, state.timestamp, state.text, state.speaker_id);
       } else {
-        addLine(feed, "--:--:--", "Waiting for incoming transcription...");
+        addLine(feed, "--:--:--", "Waiting for incoming transcription...", "");
       }
 
       renderList(decoded, state.decoded_callsigns, "No callsigns yet.");
