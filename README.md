@@ -1,92 +1,248 @@
 # HAM-SPEECH-TO-TEXT
-Capture Ham Radio audio to text and extract callsigns
-@'
-# HAM-SPEECH-TO-TEXT
-Capture Ham Radio audio to text and extract callsigns using OpenAI's Whisper model optimized with faster-whisper.
 
-## Prerequisites
+Live speech-to-text for amateur radio. Captures audio from a local device or a
+remote KiwiSDR receiver, transcribes it with faster-whisper, extracts callsigns
+(including phonetic spelling), attempts speaker identification, and streams the
+results to a web dashboard.
 
-- **Python 3.8+** (or Miniconda3)
-- **Git**
-- A working audio input device or virtual audio interface
+---
 
-## Setup Instructions
+## What it does
 
-### 1. Clone the Repository
+**Transcription** — Continuous capture and transcription using
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2 Whisper).
+Runs `large-v3` on CUDA in float16 by default. An RMS gate skips silent chunks,
+and a text filter suppresses the hallucinated boilerplate Whisper tends to emit
+on dead air ("thanks for watching", repeated single-word loops).
 
-\`\`\`bash
+**Callsign extraction** — Two passes over every transcript line:
+
+- a literal pass matching callsign-shaped tokens (`W1AW`, `KK4ABC`)
+- a phonetic pass that maps spoken alphabets back to symbols, then finds
+  callsign-shaped runs. It understands ITU/NATO (`alfa bravo charlie`), older
+  military (`able baker charlie`), common DX substitutions
+  (`america boston canada`), and radio digit forms (`niner`, `fife`, `tree`).
+
+Callsigns are tracked across transmissions and promoted from *decoded* to
+*confirmed* once heard more than once, so a single garbled mishearing doesn't
+get treated as a real station.
+
+**Speaker identification** — Optional voiceprint labelling. Each speech segment
+is embedded with `pyannote/embedding` and matched by cosine similarity against
+running per-speaker centroids, producing stable `Ham1`, `Ham2`, … labels.
+Stickiness and switch margins damp label flapping, and centroids persist to
+`state/voice_id.json` so labels survive restarts. See
+[Status and limitations](#status-and-limitations) before relying on this.
+
+**Two audio sources** — A local sound device (a real interface, or a virtual one
+such as VoiceMeeter/VB-Cable fed from your rig), or a remote **KiwiSDR** —
+letting you transcribe any band on any public KiwiSDR receiver without local
+hardware.
+
+**Web output** — Each line is POSTed to a small PHP endpoint that serves a live
+streaming transcript page with callsign and speaker badges.
+
+---
+
+## Pipeline
+
+```
+audio source ──► RMS gate ──► faster-whisper ──► text gate ──► callsign tracker
+(local | Kiwi)                                             └──► voice ID (optional)
+                                                                      │
+                                                                      ▼
+                                                             POST ──► web dashboard
+```
+
+---
+
+## Requirements
+
+- Python 3.11+ (3.13 in the provided environment)
+- NVIDIA GPU with CUDA 12 strongly recommended — `large-v3` on CPU is far slower
+  than real time
+- An audio input device, or network access to a KiwiSDR
+
+---
+
+## Install
+
+```bash
 git clone https://github.com/Bubba-Zanetti/HAM-SPEECH-TO-TEXT.git
 cd HAM-SPEECH-TO-TEXT
-\`\`\`
+conda env create -f environment.yml
+conda activate hamstt
+```
 
-### 2. Create a Virtual Environment (Recommended)
+Or with pip:
 
-Using Miniconda:
-\`\`\`bash
-conda create -n ham-speech python=3.11
-conda activate ham-speech
-\`\`\`
+```bash
+pip install faster-whisper "ctranslate2[cuda12]" sounddevice numpy requests
+```
 
-Or using venv:
-\`\`\`bash
-python -m venv venv
-# On Windows:
-venv\Scripts\activate
-# On macOS/Linux:
-source venv/bin/activate
-\`\`\`
+### Optional: speaker identification
 
-### 3. Install Dependencies
+Not included in `environment.yml` — install only if you want voice ID:
 
-\`\`\`bash
-pip install faster-whisper sounddevice numpy
-\`\`\`
+```bash
+pip install pyannote.audio torch
+```
 
-**Dependencies:**
-- `faster-whisper`: Optimized Whisper model for fast speech-to-text transcription
-- `sounddevice`: For capturing audio from input devices
-- `numpy`: Required numerical computations library
+`pyannote/embedding` is a gated model. Accept its terms on Hugging Face, then
+export a token:
 
-### 4. Configure Audio Device
+```bash
+export PYANNOTE_AUTH_TOKEN=hf_xxxxxxxxxxxx
+```
 
-Edit `run_simple.py` and set your audio input device name:
+If the token or the packages are missing, voice ID degrades to `Ham?` labels and
+everything else keeps working.
 
-\`\`\`python
-DEVICE_NAME = "VoiceMeeter Aux Output"   # set to exact Windows device name
-\`\`\`
+### Optional: KiwiSDR source
 
-To find available input devices, run:
-\`\`\`bash
-python -c "import sounddevice as sd; sd.query_devices()"
-\`\`\`
+`kiwi_source.py` shells out to `kiwirecorder.py`, which is not vendored here.
+Fetch it into `third_party/`:
 
-### 5. Run the Application
+```bash
+git clone https://github.com/jks-prv/kiwiclient third_party/kiwiclient
+```
 
-\`\`\`bash
-python run_simple.py
-\`\`\`
-
-The application will:
-- Listen for audio on the configured device
-- Capture 5-second audio chunks
-- Transcribe each chunk using Whisper model
-- Display the transcribed text and timestamps
-- Press `Ctrl+C` to stop
+---
 
 ## Configuration
 
-Edit the settings in `run_simple.py`:
+Runtime settings live in [`src/hamstt/config.py`](src/hamstt/config.py):
 
-\`\`\`python
-DEVICE_NAME = "VoiceMeeter Aux Output"   # Audio input device name
-SAMPLE_RATE = 16000                      # Sample rate in Hz (16kHz optimal)
-CHUNK_SECONDS = 5.0                      # Duration of audio chunks to capture
-BEAM_SIZE = 5                            # Whisper beam search size (higher = better accuracy but slower)
-\`\`\`
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `MODEL_NAME` | `large-v3` | Any faster-whisper model; `small.en` is much faster |
+| `DEVICE` / `COMPUTE_TYPE` | `cuda` / `float16` | Use `cpu` / `int8` without a GPU |
+| `AUDIO_SOURCE` | `local` | `local` or `kiwi` |
+| `DEVICE_NAME` | `VoiceMeeter Aux Output` | Substring match on the input device name |
+| `SAMPLE_RATE` | `16000` | Whisper's native rate — leave alone |
+| `CHUNK_SECONDS` | `10.0` | Capture window per transcription |
+| `KIWI_HOST` / `KIWI_PORT` | — | KiwiSDR endpoint |
+| `KIWI_FREQ_KHZ` / `KIWI_MODE` | — | e.g. `7262.0` / `lsb` |
+| `KIWI_LOW_CUT_HZ` / `KIWI_HIGH_CUT_HZ` | `100` / `2800` | Passband |
+| `BEAM_SIZE` | `5` | Lower is faster, less accurate |
+| `RMS_THRESHOLD` | `0.001` | Below this a chunk is treated as silence |
+| `ENABLE_VOICE_ID` | `True` | Requires pyannote |
+| `VOICE_ID_MIN_SIMILARITY` | `0.72` | Cosine threshold for matching a known speaker |
+| `VOICE_ID_STICKINESS_MARGIN` | `0.08` | Bias toward keeping the current speaker |
+| `VOICE_ID_SWITCH_MARGIN` | `0.06` | Margin needed to hand off to another speaker |
+| `VOICE_ID_SUBWINDOW_SECONDS` | `1.5` | Sub-window used for the embedding |
+
+To list your input devices:
+
+```bash
+python -c "import sounddevice as sd; print(sd.query_devices())"
+```
+
+### Secrets
+
+Credentials come from the environment and must never be committed:
+
+| Variable | Purpose |
+| --- | --- |
+| `HAMSTT_API_KEY` | Shared secret for the ingest endpoint — must match `$SECRET` in `web/ingest.php` |
+| `HAMSTT_ENDPOINT_URL` | Ingest URL |
+| `PYANNOTE_AUTH_TOKEN` | Hugging Face token for the embedding model |
+| `RADIOTRON_FTP_SITE` | Site profile for the web upload script |
+
+---
+
+## Running
+
+Full pipeline — transcription, callsigns, voice ID, posting:
+
+```bash
+python src/hamstt/app.py
+```
+
+Minimal transcribe-only demo, no callsigns or posting:
+
+```bash
+python run_simple.py
+```
+
+`Ctrl+C` stops either. Console output looks like:
+
+```
+[14:22:07] CQ CQ this is whiskey one alfa whiskey calling
+[14:22:07] [CALLSIGNS] W1AW
+[14:22:19] [CONFIRMED] W1AW
+```
+
+---
+
+## Web dashboard
+
+`web/` holds the server side:
+
+- `ingest.php` — authenticated endpoint receiving transcript lines
+- `stream.html` / `stream2.html` — live transcript views (desktop and mobile)
+- `ping.php` — health check
+
+Set `$SECRET` in `ingest.php` to the same value as `HAMSTT_API_KEY`, from an
+uncommitted file or the server environment.
+
+---
+
+## Project layout
+
+```
+src/hamstt/
+  app.py               orchestration loop
+  config.py            all runtime settings
+  asr/fw_model.py      faster-whisper wrapper
+  audio/capture_sd.py  local device capture
+  audio/kiwi_source.py KiwiSDR capture via kiwirecorder
+  callsigns/           phonetic mapping + decode/confirm tracking
+  diarize/voice_id.py  pyannote voiceprint speaker labelling
+  filtering/           RMS gate + hallucination text filter
+  post/                HTTP posting to the web endpoint
+web/                   PHP ingest + live transcript pages
+run_simple.py          minimal standalone transcriber
+```
+
+---
+
+## Status and limitations
+
+Working software, actively changing — not a finished product.
+
+- **Speaker identification is experimental.** Because audio is segmented on a
+  fixed timer rather than at transmission boundaries, a chunk spanning an unkey
+  produces a blended embedding matching neither speaker. On narrowband SSB/FM
+  audio this over-segments badly, creating far more `HamN` labels than there are
+  real stations. Treat the labels as a hint, not ground truth.
+- **Callsign extraction has known gaps.** Callsigns with numeric prefixes
+  (`2E0ABC`, `9A1A`, `4X4XX`) are not parsed correctly, portable indicators
+  (`W1AW/P`) are not handled, and two callsigns spoken with no filler between
+  them can be merged. Ambiguous English words in the phonetic map (`for`, `too`,
+  `oh`) occasionally produce false positives.
+- **Windows/CUDA paths are hardcoded** in `app.py` (`os.add_dll_directory` for
+  CUDA 12.6). Adjust or remove for other setups.
+- **No test suite yet.**
+
+---
 
 ## Troubleshooting
 
-- **"Input device not found"**: Check that your audio device name matches exactly. Use the device query command above to verify.
-- **Slow transcription**: Reduce `BEAM_SIZE` or use a shorter `CHUNK_SECONDS`
-- **Audio not capturing**: Verify the correct device is selected and audio levels are sufficient
-'@ | Set-Content -Path "C:\Users\xbb\Whisper\README.md" -Force
+**"Input device not found"** — `DEVICE_NAME` is a case-insensitive substring
+match; check the exact name with the `query_devices()` command above.
+
+**Transcription lags behind real time** — use a smaller model (`small.en`),
+lower `BEAM_SIZE`, or shorten `CHUNK_SECONDS`. The recorder drops the oldest
+chunks when it falls behind and logs `[RECORDER] queue full`.
+
+**CUDA DLL errors on Windows** — edit the `os.add_dll_directory` call at the top
+of `app.py` to match your installed CUDA version.
+
+**Voice ID always reports `Ham?`** — pyannote isn't installed, or
+`PYANNOTE_AUTH_TOKEN` is unset / hasn't accepted the model's terms.
+
+**"Kiwi script not found"** — clone `kiwiclient` into `third_party/` as above.
+
+**Lots of nonsense text during silence** — raise `RMS_THRESHOLD`; Whisper
+hallucinates confidently on noise.
