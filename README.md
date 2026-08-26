@@ -27,6 +27,15 @@ Callsigns are tracked across transmissions and promoted from *decoded* to
 *confirmed* once heard more than once, so a single garbled mishearing doesn't
 get treated as a real station.
 
+**QRZ callsign lookup** — Optional. Confirmed callsigns are looked up against the
+[QRZ.com](https://www.qrz.com) XML API on a background thread, returning operator
+name, QTH, and grid square. Results are cached (including misses) so each call is
+queried once per session.
+
+Because a fabricated callsign doesn't resolve, this doubles as the strongest
+false-positive filter available — a mis-decode like `W1AWK` comes back
+"not found in QRZ" while a real station returns a record.
+
 **Speaker identification** — Optional voiceprint labelling. Each speech segment
 is embedded with `pyannote/embedding` and matched by cosine similarity against
 running per-speaker centroids, producing stable `Ham1`, `Ham2`, … labels.
@@ -47,12 +56,18 @@ streaming transcript page with callsign and speaker badges.
 ## Pipeline
 
 ```
-audio source ──► RMS gate ──► faster-whisper ──► text gate ──► callsign tracker
-(local | Kiwi)                                             └──► voice ID (optional)
+audio source ──► RMS gate ──► faster-whisper ──► text gate ──┬─► callsign tracker
+(local | Kiwi)                                               │        │
+                                                             │        └─► QRZ lookup
+                                                             │           (confirmed only)
+                                                             └─► voice ID (optional)
                                                                       │
                                                                       ▼
                                                              POST ──► web dashboard
 ```
+
+Only *confirmed* callsigns — those heard in more than one transmission — are sent
+to QRZ, so the confirmation threshold acts as a pre-filter and keeps API volume low.
 
 ---
 
@@ -98,6 +113,20 @@ export PYANNOTE_AUTH_TOKEN=hf_xxxxxxxxxxxx
 If the token or the packages are missing, voice ID degrades to `Ham?` labels and
 everything else keeps working.
 
+### Optional: QRZ lookup
+
+Needs a QRZ.com account with XML API access. No extra packages — it uses the
+standard library. Export your credentials before running; they are read from the
+environment and must never be committed:
+
+```bash
+export QRZ_USER=your_callsign
+export QRZ_PASS=your_qrz_password
+```
+
+Without them the lookup disables itself at startup and everything else continues
+to work.
+
 ### Optional: KiwiSDR source
 
 `kiwi_source.py` shells out to `kiwirecorder.py`, which is not vendored here.
@@ -131,6 +160,10 @@ Runtime settings live in [`src/hamstt/config.py`](src/hamstt/config.py):
 | `VOICE_ID_STICKINESS_MARGIN` | `0.08` | Bias toward keeping the current speaker |
 | `VOICE_ID_SWITCH_MARGIN` | `0.06` | Margin needed to hand off to another speaker |
 | `VOICE_ID_SUBWINDOW_SECONDS` | `1.5` | Sub-window used for the embedding |
+| `ENABLE_QRZ_LOOKUP` | `True` | Requires `QRZ_USER` / `QRZ_PASS` |
+| `QRZ_XML_BASE` | QRZ XML endpoint | Rarely needs changing |
+| `QRZ_AGENT` | `HAMSTT/1.0` | User-Agent sent to QRZ |
+| `QRZ_MIN_INTERVAL` | `0.2` | Seconds between lookups |
 
 To list your input devices:
 
@@ -147,6 +180,7 @@ Credentials come from the environment and must never be committed:
 | `HAMSTT_API_KEY` | Shared secret for the ingest endpoint — must match `$SECRET` in `web/ingest.php` |
 | `HAMSTT_ENDPOINT_URL` | Ingest URL |
 | `PYANNOTE_AUTH_TOKEN` | Hugging Face token for the embedding model |
+| `QRZ_USER` / `QRZ_PASS` | QRZ.com XML API credentials |
 | `RADIOTRON_FTP_SITE` | Site profile for the web upload script |
 
 ---
@@ -171,6 +205,7 @@ python run_simple.py
 [14:22:07] CQ CQ this is whiskey one alfa whiskey calling
 [14:22:07] [CALLSIGNS] W1AW
 [14:22:19] [CONFIRMED] W1AW
+[14:22:20] [QRZ] W1AW | Hiram Percy Maxim | Newington, CT, USA | Grid=FN31 | https://www.qrz.com/db/W1AW
 ```
 
 ---
@@ -199,6 +234,7 @@ src/hamstt/
   audio/kiwi_source.py KiwiSDR capture via kiwirecorder
   callsigns/           phonetic mapping + decode/confirm tracking
   diarize/voice_id.py  pyannote voiceprint speaker labelling
+  lookup/qrz.py        QRZ.com XML lookup for confirmed callsigns
   filtering/           RMS gate + hallucination text filter
   post/                HTTP posting to the web endpoint
 web/                   PHP ingest + live transcript pages
@@ -243,6 +279,9 @@ of `app.py` to match your installed CUDA version.
 `PYANNOTE_AUTH_TOKEN` is unset / hasn't accepted the model's terms.
 
 **"Kiwi script not found"** — clone `kiwiclient` into `third_party/` as above.
+
+**"QRZ lookup: disabled"** — `QRZ_USER` / `QRZ_PASS` are unset. If set but
+lookups fail, confirm your QRZ account has XML API access.
 
 **Lots of nonsense text during silence** — raise `RMS_THRESHOLD`; Whisper
 hallucinates confidently on noise.

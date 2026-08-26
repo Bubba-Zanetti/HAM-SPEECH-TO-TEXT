@@ -35,3 +35,11 @@ VOICE_ID_SUBWINDOW_SECONDS = 1.5
 # Simple audio gate (prevents lots of garbage output)
 RMS_THRESHOLD = 0.001
 
+
+# QRZ.com callsign lookup (XML API)
+# Credentials are read from the environment and must never be committed:
+#   set QRZ_USER / QRZ_PASS before running.
+ENABLE_QRZ_LOOKUP = True
+QRZ_XML_BASE = "https://xmldata.qrz.com/xml/current/"
+QRZ_AGENT = "HAMSTT/1.0"
+QRZ_MIN_INTERVAL = 0.2   # seconds between lookups, to stay polite to the API

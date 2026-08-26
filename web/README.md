@@ -30,7 +30,7 @@ Connection profile included:
 - `host`: `<your-ftp-host>`
 - `port`: `21`
 - `type`: `ftp`
-- `username`: `K6XOZ@radiotron.com`
+- `username`: `<your-ftp-user>@<your-domain>`
 
 Set your real password in `.vscode/ftp-simple.json` before first use.
 
@@ -89,7 +89,7 @@ If your host account currently uses plain FTP (port 21), use:
 Default values in the script match your CoreFTP profile:
 - Host: `<your-ftp-host>`
 - Port: `21`
-- User: `K6XOZ@radiotron.com`
+- User: `<your-ftp-user>@<your-domain>`
 - Remote dir: `/public_html/radiotron`
 
 You will be prompted for password at runtime.

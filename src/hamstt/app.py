@@ -21,6 +21,7 @@ from hamstt.callsigns import CallsignTracker
 from hamstt.diarize import VoiceIdentifier
 from hamstt.filtering.gate import is_loud_enough
 from hamstt.filtering.text_gate import TextGate
+from hamstt.lookup import QrzLookup, format_result
 from hamstt.post import config as post_config
 from hamstt.post.poster import TranscriptionPoster
 
@@ -116,6 +117,11 @@ def _speaker_from_subwindows(audio: np.ndarray, voice_id: VoiceIdentifier) -> tu
     return chosen_label, emb
 
 
+def _print_qrz_result(payload: dict) -> None:
+    """Print a completed QRZ lookup as it arrives from the worker thread."""
+    print(f"[{time.strftime('%H:%M:%S')}] [QRZ] {format_result(payload)}")
+
+
 def _record_worker(chunk_reader, audio_q: queue.Queue, stop_event: threading.Event) -> None:
     dropped = 0
     while not stop_event.is_set():
@@ -183,6 +189,21 @@ def main():
     callsigns = CallsignTracker(confirm_threshold=2)
     text_gate = TextGate()
     poster = TranscriptionPoster()
+
+    qrz = None
+    if getattr(config, "ENABLE_QRZ_LOOKUP", False):
+        qrz = QrzLookup(
+            agent=config.QRZ_AGENT,
+            base_url=config.QRZ_XML_BASE,
+            min_interval=config.QRZ_MIN_INTERVAL,
+            on_result=_print_qrz_result,
+        )
+        if qrz.available:
+            qrz.start()
+            print("QRZ lookup: enabled")
+        else:
+            print("QRZ lookup: disabled (set QRZ_USER and QRZ_PASS to enable)")
+            qrz = None
     voice_id = None
     if config.ENABLE_VOICE_ID:
         voice_id = VoiceIdentifier(
@@ -272,6 +293,9 @@ def main():
                 print(f"[{ts}] [CALLSIGNS] {', '.join(decoded_now)}")
             if confirmed_now:
                 print(f"[{ts}] [CONFIRMED] {', '.join(confirmed_now)}")
+                if qrz:
+                    for confirmed_call in confirmed_now:
+                        qrz.submit(confirmed_call)
 
             posted = poster.post(
                 text,
@@ -314,6 +338,8 @@ def main():
         print("\nStopping...")
     finally:
         stop_event.set()
+        if qrz:
+            qrz.stop()
         recorder.join(timeout=2.0)
         try:
             chunk_close()
