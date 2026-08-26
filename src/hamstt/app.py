@@ -116,11 +116,11 @@ def _speaker_from_subwindows(audio: np.ndarray, voice_id: VoiceIdentifier) -> tu
     return chosen_label, emb
 
 
-def _record_worker(device_index: int, audio_q: queue.Queue, stop_event: threading.Event) -> None:
+def _record_worker(chunk_reader, audio_q: queue.Queue, stop_event: threading.Event) -> None:
     dropped = 0
     while not stop_event.is_set():
         try:
-            audio = record_chunk(device_index)
+            audio = chunk_reader()
         except Exception as exc:
             print(f"[RECORDER] error: {exc}")
             time.sleep(0.25)
@@ -146,9 +146,38 @@ def _record_worker(device_index: int, audio_q: queue.Queue, stop_event: threadin
                 print(f"[RECORDER] queue full, dropped chunks={dropped}")
 
 
-def main():
+def _build_chunk_reader():
+    source = (config.AUDIO_SOURCE or "local").strip().lower()
+    if source == "kiwi":
+        try:
+            from hamstt.audio.kiwi_source import KiwiAudioSource
+
+            kiwi = KiwiAudioSource(
+                host=config.KIWI_HOST,
+                port=config.KIWI_PORT,
+                password=config.KIWI_PASSWORD,
+                freq_khz=config.KIWI_FREQ_KHZ,
+                mode=config.KIWI_MODE,
+                low_cut_hz=config.KIWI_LOW_CUT_HZ,
+                high_cut_hz=config.KIWI_HIGH_CUT_HZ,
+                sample_rate=config.SAMPLE_RATE,
+                chunk_seconds=config.CHUNK_SECONDS,
+            )
+            print(
+                f"Using KiwiSDR source: {config.KIWI_HOST}:{config.KIWI_PORT} "
+                f"{config.KIWI_FREQ_KHZ:.3f} kHz {config.KIWI_MODE.upper()}"
+            )
+            return kiwi.record_chunk, kiwi.close
+        except Exception as exc:
+            print(f"[AUDIO] Kiwi source unavailable ({type(exc).__name__}: {exc}); falling back to local input.")
+
     dev = find_input_device(config.DEVICE_NAME)
     print(f"Using input device: {sd.query_devices(dev)['name']}")
+    return (lambda: record_chunk(dev)), (lambda: None)
+
+
+def main():
+    chunk_reader, chunk_close = _build_chunk_reader()
 
     asr = FasterWhisperASR()
     callsigns = CallsignTracker(confirm_threshold=2)
@@ -184,7 +213,7 @@ def main():
     stop_event = threading.Event()
     recorder = threading.Thread(
         target=_record_worker,
-        args=(dev, audio_q, stop_event),
+        args=(chunk_reader, audio_q, stop_event),
         daemon=True,
     )
     recorder.start()
@@ -286,6 +315,10 @@ def main():
     finally:
         stop_event.set()
         recorder.join(timeout=2.0)
+        try:
+            chunk_close()
+        except Exception:
+            pass
         print("Stopped.")
 
 

@@ -5,9 +5,19 @@ __pycache__/
 venv/
 .env
 
-# VS Code
+# VS Code — never commit FTP/deploy credentials
 .vscode/*
-!.vscode/ftp-simple.json
+
+# Secrets / credential-bearing scripts
+Radiotron.ps1
+*.secret
+secrets.json
+
+# Runtime state (voice embeddings — large, churny, biometric)
+state/
+
+# Vendored upstream sources
+third_party/
 
 # Windows
 Thumbs.db

@@ -27,7 +27,7 @@ Canonical deploy target is:
 
 Connection profile included:
 - `name`: `radiotron`
-- `host`: `ftp.ybz.nuf.mybluehost.me`
+- `host`: `<your-ftp-host>`
 - `port`: `21`
 - `type`: `ftp`
 - `username`: `K6XOZ@radiotron.com`
@@ -64,7 +64,7 @@ Copy-Item .\web\sftp-deploy.config.example.ps1 .\web\sftp-deploy.config.ps1
 2. Edit `web/sftp-deploy.config.ps1` and set:
 - `$SftpHost`
 - `$SftpUser`
-- `$RemoteDir` (example: `/home/ybznufmy/public_html/radiotron`)
+- `$RemoteDir` (example: `/home/<cpanel-user>/public_html/radiotron`)
 - `$SshKeyPath` (optional, recommended)
 
 3. Run upload:
@@ -87,7 +87,7 @@ If your host account currently uses plain FTP (port 21), use:
 ```
 
 Default values in the script match your CoreFTP profile:
-- Host: `ftp.ybz.nuf.mybluehost.me`
+- Host: `<your-ftp-host>`
 - Port: `21`
 - User: `K6XOZ@radiotron.com`
 - Remote dir: `/public_html/radiotron`
